@@ -1,126 +1,103 @@
-#Estándar: Protocolo no interactivo de Schnorr (RFC8235)
-#Curva: NIST256p (P-256)
+"""Pruebas Schnorr sobre P-256. Python solo intercambia datos públicos."""
+import ctypes as ct
+import re
+import threading
+import weakref
+from pathlib import Path
 
-from ecdsa import SigningKey, VerifyingKey, NIST256p
-from secrets import randbelow
-import hashlib
+try:
+    _lib = ct.CDLL(str(Path(__file__).with_name("libschnorr.so")))
+except OSError as exc:
+    raise ImportError("No se pudo cargar libschnorr.so. Ejecute make en viki/.") from exc
+
+
+def _function(name, result, *arguments):
+    function = getattr(_lib, name)
+    function.restype = result
+    function.argtypes = arguments
+    return function
+
+
+_raw = ct.POINTER(ct.c_char)
+_new = _function("identity_new", ct.c_void_p, _raw)
+_free = _function("identity_free", None, ct.c_void_p)
+_prove = _function("schnorr_prove", ct.c_int, ct.c_void_p, ct.c_char_p, _raw, _raw)
+_verify = _function("schnorr_verify", ct.c_int, ct.c_void_p, ct.c_char_p, _raw, _raw, _raw)
+_version = _function("crypto_version", ct.c_char_p)
+_fips = _function("fips_properties", ct.c_int)
+_provider = _function("sha256_provider", ct.c_int, _raw, ct.c_size_t)
+
+
+def user_bytes(user_id):
+    if not isinstance(user_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", user_id):
+        raise ValueError("UserID debe tener de 1 a 64 letras ASCII, dígitos, guiones o guiones bajos.")
+    return user_id.encode("ascii")
+
+
+def _decode(value, size):
+    if (not isinstance(value, str) or len(value) != 2 * size
+            or not re.fullmatch(r"[0-9a-f]+", value)):
+        raise ValueError("Campo hexadecimal inválido o de longitud incorrecta.")
+    return bytes.fromhex(value)
 
 
 class Session:
-    def __init__(self, user_id: str = "Device"):
-        # Identificador del actor (leído desde configuración o parámetro)
+    def __init__(self, user_id="Device"):
+        user_bytes(user_id)
         self.user_id = user_id
+        public = ct.create_string_buffer(65)
+        self._identity = _new(public)
+        if not self._identity:
+            raise RuntimeError("OpenSSL no pudo generar la identidad.")
+        weakref.finalize(self, _free, self._identity)
+        self._public = public.raw.hex()
+        self._lock = threading.Lock()
 
-        # Parámetros de la curva elíptica NIST P-256
-        self.curve = NIST256p
-        self.n = NIST256p.order
-        self.G = NIST256p.generator
+    def get_public_key_hex(self):
+        return self._public
 
-        # Llave privada x (SigningKey) y llave pública Y = x * G (VerifyingKey)
-        # Generadas de forma criptográficamente segura en memoria
-        self.sk = SigningKey.generate(curve=self.curve)
-        self.vk = self.sk.verifying_key
-        self.x = self.sk.privkey.secret_multiplier
+    def create_proof(self):
+        commitment = ct.create_string_buffer(65)
+        response = ct.create_string_buffer(32)
+        with self._lock:
+            if not _prove(self._identity, user_bytes(self.user_id), commitment, response):
+                raise RuntimeError("OpenSSL no pudo generar la prueba.")
+        return {"commitment": commitment.raw.hex(), "response": response.raw.hex()}
 
-    def get_public_key_hex(self) -> str:
-        #Retorna la llave pública Y en formato hexadecimal.
-        return self.vk.to_string().hex()
+    def check_proof(self, other_user_id, other_public_key_hex, proof):
+        """Devuelve el juicio criptográfico. Un formato inválido genera ValueError."""
+        user = user_bytes(other_user_id)
+        public = _decode(other_public_key_hex, 65)
+        if not isinstance(proof, dict) or set(proof) != {"commitment", "response"}:
+            raise ValueError("La prueba debe incluir commitment y response.")
+        commitment = _decode(proof["commitment"], 65)
+        response = _decode(proof["response"], 32)
+        with self._lock:
+            result = _verify(self._identity, user, public, commitment, response)
+        if result == -1:
+            raise ValueError("Punto P-256 inválido o respuesta fuera de rango.")
+        if result == -2:
+            raise RuntimeError("OpenSSL no pudo verificar la prueba.")
+        return other_user_id != self.user_id and result == 1
 
-    # VERSIÓN ESTANDAR RFC8235
-    def create_proof(self) -> dict:
-    
-        #Prueba no interactiva de Schnorr según el estándar RFC 8235
-    
-        # 1. Nonce efímero y compromiso A
-        v = randbelow(self.n - 1) + 1
-        point_A = v * self.G
-        vk_A = VerifyingKey.from_public_point(point_A, curve=self.curve)
-        A_hex = vk_A.to_string().hex()
-
-        # 2. Desafío RFC 8235
-        g_bytes = VerifyingKey.from_public_point(self.G, curve=self.curve).to_string()
-        y_bytes = self.vk.to_string()
-        a_bytes = vk_A.to_string()
-        user_bytes = self.user_id.encode("utf-8")
-
-        transcript = g_bytes + y_bytes + a_bytes + user_bytes
-        c = int.from_bytes(hashlib.sha256(transcript).digest(), "big") % self.n
-
-        # 3. Respuesta escalar
-        r = (v - c * self.x) % self.n
-
-        return {
-            "commitment": A_hex,
-            "response": hex(r),
-        }
-
-    def verify_proof(self, other_user_id: str, other_public_key_hex: str, proof: dict) -> bool:
-
-        #Verificación de una prueba RFC 8235 emitida por otra parte
-
+    def verify_proof(self, other_user_id, other_public_key_hex, proof):
         try:
-            # 1. Reconstrucción de puntos con validación de pertenencia a la curva
-            other_vk = VerifyingKey.from_string(bytes.fromhex(other_public_key_hex), curve=self.curve)
-            point_Y = other_vk.pubkey.point
-
-            vk_A = VerifyingKey.from_string(bytes.fromhex(proof["commitment"]), curve=self.curve)
-            point_A = vk_A.pubkey.point
-
-            r = int(proof["response"], 16)
-        except Exception:
+            return self.check_proof(other_user_id, other_public_key_hex, proof)
+        except ValueError:
             return False
 
-        # 2. Recalcular el desafío con el UserID que el otro actor declara ser
-        g_bytes = VerifyingKey.from_public_point(self.G, curve=self.curve).to_string()
-        y_bytes = other_vk.to_string()
-        a_bytes = vk_A.to_string()
-        user_bytes = other_user_id.encode("utf-8")
 
-        transcript = g_bytes + y_bytes + a_bytes + user_bytes
-        c = int.from_bytes(hashlib.sha256(transcript).digest(), "big") % self.n
-
-        # 3. Ecuación de verificación: r*G + c*Y == A
-        reconstructed_A = r * self.G + c * point_Y
-        return reconstructed_A == point_A
+def evidence():
+    provider = ct.create_string_buffer(128)
+    if not _provider(provider, len(provider)):
+        raise RuntimeError("OpenSSL no pudo seleccionar SHA-256.")
+    return {
+        "libcrypto": _version().decode(),
+        "proveedor de SHA-256": provider.value.decode(),
+        "propiedad predeterminada fips=yes": bool(_fips()),
+    }
 
 
-    # VERSIÓN BÁSICA (VULNERABLE)
-
-    def create_proof_basic(self) -> dict:
-
-        #Versión básica:
-        #El desafío se calcula solo sobre el compromiso A.
-        
-        v = randbelow(self.n - 1) + 1
-        point_A = v * self.G
-        vk_A = VerifyingKey.from_public_point(point_A, curve=self.curve)
-        A_hex = vk_A.to_string().hex()
-
-        # Desafío básico c = H(A)
-        c = int.from_bytes(hashlib.sha256(vk_A.to_string()).digest(), "big") % self.n
-        r = (v - c * self.x) % self.n
-
-        return {
-            "commitment": A_hex,
-            "response": hex(r),
-        }
-
-    def verify_proof_basic(self, other_public_key_hex: str, proof: dict) -> bool:
-
-        #Verificación de la versión básica:
-        #Comprueba r*G + c*Y == A, pero no se verifica quién es el emisor de la prueba.
-    
-        try:
-            other_vk = VerifyingKey.from_string(bytes.fromhex(other_public_key_hex), curve=self.curve)
-            point_Y = other_vk.pubkey.point
-
-            vk_A = VerifyingKey.from_string(bytes.fromhex(proof["commitment"]), curve=self.curve)
-            point_A = vk_A.pubkey.point
-
-            r = int(proof["response"], 16)
-        except Exception:
-            return False
-
-        c = int.from_bytes(hashlib.sha256(vk_A.to_string()).digest(), "big") % self.n
-        reconstructed_A = r * self.G + c * point_Y
-        return reconstructed_A == point_A
+if __name__ == "__main__":
+    for label, value in evidence().items():
+        print(f"{label}: {value}")
