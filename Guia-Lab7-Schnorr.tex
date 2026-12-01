@@ -1,0 +1,427 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage{lmodern,microtype,amsmath,amssymb}
+\usepackage[a4paper,left=24mm,right=23mm,top=22mm,bottom=22mm,headheight=15pt]{geometry}
+\usepackage{booktabs,tabularx,array,enumitem,xcolor,fancyhdr,titlesec}
+\usepackage{tikz,tcolorbox,fancyvrb}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[unicode,pdfencoding=auto]{hyperref}
+\definecolor{ink}{HTML}{172D39}
+\definecolor{teal}{HTML}{006A66}
+\definecolor{tint}{HTML}{EDF6F4}
+\definecolor{rust}{HTML}{914321}
+\definecolor{rulecolor}{HTML}{A2BCBD}
+\hypersetup{colorlinks=true,linkcolor=teal,urlcolor=teal,pdftitle={Pruebas de conocimiento de Schnorr | Laboratorio 7},pdfauthor={Guía de estudio TEL252},bookmarksnumbered=true}
+\urlstyle{same}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\sffamily TEL252\enspace/\enspace Criptografía y Seguridad en la Información}
+\fancyhead[R]{\small\sffamily Laboratorio 7}
+\fancyfoot[L]{\small\sffamily\color{teal} Guía de estudio\enspace·\enspace Rama tom}
+\fancyfoot[R]{\small\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.35pt}
+\setlength{\emergencystretch}{1.4em}\setlength{\parindent}{0pt}\setlength{\parskip}{5.5pt plus .5pt}
+\setlist{nosep,topsep=3pt,itemsep=3pt,leftmargin=*}
+\setcounter{secnumdepth}{1}
+\titleformat{\section}{\color{ink}\sffamily\bfseries\LARGE}{\color{teal}\thesection}{0.6em}{}
+\titleformat{\subsection}{\color{teal}\sffamily\bfseries\large}{}{0pt}{}
+\titlespacing*{\section}{0pt}{0pt}{8pt}
+\titlespacing*{\subsection}{0pt}{7pt}{1pt}
+\newcommand{\unit}[2]{\clearpage\section{#2}\label{#1}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\src}[2]{\href{#1}{#2}}
+\newcommand{\repo}[2]{\href{https://github.com/TomasChac/kzp/blob/834fa8574f439178efc98a5de725c4b90be76137/viki/#1}{#2}}
+\newcommand{\rfc}[2]{\href{https://www.rfc-editor.org/rfc/rfc#1.html\#section-#2}{RFC #1, §#2}}
+\newcommand{\ruta}[2]{\hyperref[#1]{#2}\dotfill\pageref{#1}}
+\newenvironment{idea}[1]{\begin{tcolorbox}[colback=tint,colframe=rulecolor,boxrule=.45pt,arc=1mm,left=3mm,right=3mm,top=1.8mm,bottom=1.8mm,before skip=7pt,after skip=4pt]\textsf{\textbf{\color{teal}#1}}\par}{\end{tcolorbox}}
+\DefineVerbatimEnvironment{cmd}{Verbatim}{fontsize=\small,xleftmargin=3mm,formatcom=\color{ink}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\renewcommand{\arraystretch}{1.16}
+\begin{document}
+\pdfbookmark[1]{Portada e itinerario}{portada}
+\thispagestyle{empty}
+{\sffamily\bfseries\color{teal} TEL252 \hfill LABORATORIO 7}\par
+\vspace{7mm}
+{\sffamily\bfseries\fontsize{33}{38}\selectfont\color{ink} Pruebas de conocimiento\\de Schnorr}\par
+\vspace{2mm}
+{\Large Cómo un celular verifica la prueba de un foco\\ y decide si registrarlo}\par
+\vspace{4mm}
+{\color{teal}\rule{\linewidth}{1.2pt}}\par
+Un foco anuncia una llave pública. Cualquiera puede copiar ese anuncio. ¿Qué evidencia adicional necesita el celular para creer que quien creó la prueba conoce la llave privada? ¿Qué le faltaría para saber que ese foco está en tu casa? La primera pregunta conduce a Schnorr. La segunda conduce a la cadena de confianza.
+\begin{idea}{Cómo estudiar con esta guía}
+Primero resuelve la cuenta de la página \pageref{ejemplo} con lápiz. Después sigue un mensaje por los dos procesos en la página \pageref{api}. Al final, intenta responder las preguntas de la página \pageref{practica} antes de consultar las soluciones. Los títulos del itinerario y las referencias al código son enlaces.
+\end{idea}
+\subsection*{Itinerario}
+\par\noindent\begin{tabularx}{\linewidth}{@{}L@{\hspace{7mm}}L@{}}
+\ruta{problema}{La pregunta del laboratorio} & \ruta{api}{Del JSON al alta del foco}\\
+\ruta{grupo}{Escalares, puntos y módulos} & \ruta{codigo}{Del código a la ecuación}\\
+\ruta{curva}{Una curva para el cuaderno} & \ruta{fips}{Bibliotecas, CMVP y FIPS}\\
+\ruta{ejemplo}{Schnorr en tres mensajes} & \ruta{confianza}{Identidad, frescura y confianza}\\
+\ruta{prop}{Las tres propiedades} & \ruta{demo}{Práctica en dos terminales}\\
+\ruta{fiat}{Fiat--Shamir y el UserID} & \ruta{practica}{Preguntas de defensa}\\
+\ruta{bytes}{La transcripción byte a byte} & \ruta{respuestas}{Soluciones razonadas}\\
+\ruta{thread}{RFC 8235, J-PAKE y Thread} & \ruta{fuentes}{Fuentes y código de referencia}\\
+\end{tabularx}\par
+\vfill
+{\small\sffamily\color{teal} Edición de estudio · 30 de noviembre de 2026\\[2pt]
+Implementación estudiada: rama \code{tom}, edición PyCA + PyCryptodome.}\par
+
+\unit{problema}{¿Qué queremos que crea el celular?}
+Imagina que abres dos terminales. En una vive el foco y en la otra el celular. Cada proceso genera una llave privada. Al principio ninguno tiene una lista de equipos autorizados. Si el foco enviara únicamente su nombre y su llave pública, el celular recibiría exactamente los mismos bytes de cualquiera que hubiera copiado ese anuncio.
+\subsection*{Una afirmación que sí se puede comprobar}
+El foco elige un entero secreto \(x\) y publica un punto \(Y=xG\). El punto \(G\) es conocido por todos. La afirmación que va a justificar es \emph{«conozco un valor \(x\) que cumple esta relación con \(Y\)»}. Ese valor privado se llama \textbf{testigo}. Enviar \(x\) resolvería la verificación de una vez, a costa de entregar al receptor todo lo necesario para usar la misma identidad.
+\begin{center}
+\begin{tikzpicture}[>=Stealth,every node/.style={font=\sffamily\small},pane/.style={draw=teal,fill=tint,rounded corners=2pt,text width=49mm,align=center,minimum height=15mm}]
+\node[pane] (a) {Foco, en el papel de probador\\conserva \(x\) y calcula \(Y=xG\)};
+\node[pane,right=41mm of a] (b) {Celular, como verificador\\comprueba una relación pública};
+\draw[->,very thick,teal] (a)--node[above]{\(Y\), ID, prueba}(b);
+\end{tikzpicture}
+\end{center}
+En nuestra API el celular prueba primero y el foco responde con otra prueba. El dibujo aísla una dirección para comprender la matemática. Al invertir los papeles, cada proceso usa \emph{su propio} par de llaves.
+\subsection*{Tres decisiones durante el alta}
+\begin{enumerate}
+\item \textbf{¿Entiendo el mensaje?} El receptor comprueba que los campos tengan el tipo, la longitud y el formato del protocolo.
+\item \textbf{¿Cuadra la prueba?} Usa el punto anunciado, el compromiso y la identidad para recalcular un desafío y verificar una igualdad.
+\item \textbf{¿Registro este dispositivo?} El celular comprueba la prueba de vuelta y revisa su registro local antes de aceptar la asociación entre ID y llave pública.
+\end{enumerate}
+\begin{idea}{Predicción antes de continuar}
+Dos dispositivos pueden generar llaves propias y escoger el mismo nombre. Cada uno puede justificar conocimiento de su secreto. ¿Qué dato permitiría al celular elegir el foco que compraste? Guarda tu respuesta para la página \pageref{confianza}.
+\end{idea}
+\textbf{Qué pide la pauta.} La demo se evalúa por el intercambio entre procesos, la aceptación de una prueba válida, los rechazos, las bibliotecas y la protección de secretos. La parte grupal asigna 5 puntos a la versión básica, 7 a su vulnerabilidad, 7 al estándar, 10 a la API, 6 a confianza y 5 a bibliotecas. Los 60 puntos individuales premian que cada integrante pueda razonar sobre estas decisiones.
+
+\unit{grupo}{El lenguaje de los puntos y los escalares}
+\subsection*{Una operación con dos tipos de objeto}
+En un grupo podemos sumar dos puntos para obtener otro punto. Hay un elemento neutro \(\mathcal O\), de modo que \(P+\mathcal O=P\), y cada punto tiene un opuesto \(-P\). Escribimos \(3G\) como abreviatura de \(G+G+G\). El \textbf{escalar} 3 cuenta repeticiones de la operación del grupo. El resultado es un \textbf{punto}. Un algoritmo de doblados y sumas permite calcular \(xG\) eficientemente incluso cuando \(x\) tiene cientos de bits.
+\subsection*{Dos módulos que conviene mantener separados}
+Las coordenadas se calculan en el cuerpo finito \(\mathbb F_p\). Por ejemplo, con \(p=17\), \(20\equiv3\pmod{17}\). Una curva de la forma \(y^2=x_c^3+a x_c+b\pmod p\) define qué pares \((x_c,y)\) pertenecen a ella. Usamos \(x_c\) para la coordenada horizontal y reservamos \(x\) para el secreto.
+El \textbf{orden} \(n\) de \(G\) es el menor entero positivo que cumple \(nG=\mathcal O\). Entonces \((k+n)G=kG\). Esta es la razón de reducir la respuesta de Schnorr módulo \(n\). En P-256, \(p\) y \(n\) son primos distintos.
+\begin{center}
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{23mm}p{36mm}L@{}}
+\toprule Símbolo & Tipo & Función en el laboratorio\\ \midrule
+\(G,n\) & Punto y entero & Base pública y orden del grupo generado por ella.\\
+\(x,Y\) & Escalar y punto & Secreto de identidad y su punto público \(Y=xG\).\\
+\(v,V\) & Escalar y punto & Secreto efímero y compromiso público \(V=vG\).\\
+\(c,r\) & Enteros & Desafío público y respuesta pública. En las ecuaciones importan sus residuos módulo \(n\).\\
+\bottomrule
+\end{tabularx}\par
+\end{center}
+\subsection*{La asimetría que aprovechamos}
+Dados \(x\) y \(G\), es fácil formar \(Y\). Dados \(G\) e \(Y\), recuperar \(x\) es el \textbf{problema del logaritmo discreto sobre curva elíptica}. P-256 proporciona aproximadamente 128 bits de seguridad clásica frente a algoritmos genéricos para ese problema, bajo parámetros correctos y un secreto bien elegido. Sus coordenadas de 256 bits explican el nombre de la curva. Una llave elegida de un conjunto diminuto desaprovecha ese tamaño.
+\begin{idea}{Comprobación de tipos}
+En \(rG+cY\), ambos sumandos son puntos y se pueden sumar. En \(v-cx\), todos son enteros y el resultado se reduce módulo \(n\). Esta regla permite revisar buena parte del código sin memorizar nombres de funciones.
+\end{idea}
+
+\unit{curva}{Construye el grupo en una hoja}
+Usaremos una curva diminuta para efectuar cuentas completas:
+\[
+ E:\ y^2=x_c^3+2x_c+2\pmod{17},\qquad G=(5,1),\qquad n=19 .
+\]
+Comprueba que \(G\) pertenece a \(E\): \(1^2=1\) y \(5^3+2\cdot5+2=137\equiv1\pmod{17}\). En esta curva hay 18 puntos ordinarios y el neutro \(\mathcal O\). El ciclo que empieza en \(G\) recorre los 19 elementos.
+\subsection*{¿Cómo aparece un segundo punto?}
+Para doblar \(P=(u,w)\) con \(w\ne0\), la regla de la curva usa la pendiente \(\lambda=(3u^2+a)/(2w)\). Dividir en un cuerpo finito equivale a multiplicar por el inverso modular. Como \(2\cdot9\equiv1\pmod{17}\), el inverso de 2 es 9. Para \(G\):
+\[
+ \lambda=77\cdot9\equiv13,\quad
+ u'=\lambda^2-2\cdot5\equiv6,\quad
+ w'=\lambda(5-u')-1\equiv3\pmod{17}.
+\]
+Así se obtiene \(2G=(6,3)\). Para sumar puntos distintos con coordenadas horizontales distintas se usa \(\lambda=(w_2-w_1)/(u_2-u_1)\) y \(u'=\lambda^2-u_1-u_2\). Al sumar \(2G+G\), la pendiente vale 2 y resulta \(3G=(10,6)\). Un punto y su opuesto se suman a \(\mathcal O\).
+\subsection*{Tabla de trabajo}
+\begin{center}
+\begin{tabular}{rl@{\hspace{13mm}}rl@{\hspace{13mm}}rl}
+\toprule \(k\)&\(kG\)&\(k\)&\(kG\)&\(k\)&\(kG\)\\ \midrule
+0&\(\mathcal O\)&7&\((0,6)\)&14&\((9,1)\)\\
+1&\((5,1)\)&8&\((13,7)\)&15&\((3,16)\)\\
+2&\((6,3)\)&9&\((7,6)\)&16&\((10,11)\)\\
+3&\((10,6)\)&10&\((7,11)\)&17&\((6,14)\)\\
+4&\((3,1)\)&11&\((13,10)\)&18&\((5,16)\)\\
+5&\((9,16)\)&12&\((0,11)\)&19&\(\mathcal O\)\\
+6&\((16,13)\)&13&\((16,4)\)&&\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{idea}{Lee la tabla de dos maneras}
+Hacia adelante, \(7G=(0,6)\). Hacia atrás, basta buscar la fila \((0,6)\) para descubrir el 7. Esa facilidad revela por qué la curva del ejemplo solo sirve para aprender. En P-256 una tabla completa tendría del orden de \(2^{256}\) entradas.
+\end{idea}
+El notebook de la rama usa una simplificación aún mayor, con \(n=11\) y el número \(k\) como representación de \(kG\). Esa elección conserva el álgebra. Aquí empleamos coordenadas para ver además qué es un punto.
+
+\unit{ejemplo}{Schnorr interactivo, paso a paso}
+El celular necesita un desafío que el foco descubra \emph{después} de comprometerse con \(V\). Si el desafío está decidido de antemano y es predecible, se pierde la razón por la que la respuesta convence al receptor. La identificación interactiva ordena las operaciones en tres mensajes.
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,font=\small\sffamily]
+\node[font=\bfseries\sffamily] at (0,0) {Foco};\node[font=\bfseries\sffamily] at (9,0) {Celular};
+\draw[rulecolor] (0,-.3)--(0,-3.35);\draw[rulecolor] (9,-.3)--(9,-3.35);
+\draw[->,thick,teal] (0,-.85)--node[above]{1. Compromiso \(V=vG\)}(9,-.85);
+\draw[<-,thick,teal] (0,-1.85)--node[above]{2. Desafío aleatorio \(c\)}(9,-1.85);
+\draw[->,thick,teal] (0,-2.85)--node[above]{3. Respuesta \(r=(v-cx)\bmod n\)}(9,-2.85);
+\end{tikzpicture}
+\end{center}
+\textbf{Información inicial.} El foco conoce \(x\) y ambos conocen \(G,n,Y\). En nuestra curva pequeña elegimos \(x=3\), así que \(Y=3G=(10,6)\).
+\begin{enumerate}
+\item El foco elige \(v=7\) para esta prueba. Envía \(V=7G=(0,6)\) y guarda \(v\).
+\item El celular escoge \(c=4\) después de recibir el compromiso.
+\item El foco calcula \(r=7-4\cdot3=-5\equiv14\pmod{19}\). Envía el entero 14.
+\item El celular calcula \(R=14G+4Y\). Como \(Y=3G\), para comprobar la cuenta en el cuaderno escribimos \(R=(14+12)G=26G=7G=(0,6)\). En el programa, el celular usa el punto público \(Y\); desconoce su multiplicador privado.
+\end{enumerate}
+\subsection*{¿Por qué se cumple siempre la igualdad honesta?}
+\[
+       rG+cY=(v-cx)G+c(xG)=vG=V .
+\]
+La distributividad permite cancelar los dos múltiplos de \(G\). Reducir módulo \(n\) conserva el punto, ya que cualquier múltiplo de \(nG\) es el neutro.
+\begin{idea}{Cambia una sola cantidad}
+Sustituye \(r=14\) por \(r=15\) y conserva todo lo demás. Obtendrás \(27G=8G=(13,7)\), distinto del compromiso recibido. El receptor puede detectar ese cambio usando solo datos públicos. Esta es la misma decisión que, en la API, produce un HTTP 401.
+\end{idea}
+
+\unit{prop}{¿Qué significa «prueba de conocimiento»?}
+\subsection*{Completitud: la parte honesta puede convencer}
+Si ambos siguen el protocolo y usan los mismos parámetros, la igualdad de la página anterior se cumple. La implementación aún puede fallar al transmitirla: un orden distinto de campos en el hash o una codificación distinta produce un desafío diferente. Por eso probamos tanto la matemática como la representación.
+\subsection*{Solidez de conocimiento: el compromiso obliga}
+Piensa en un experimento matemático que vuelve al instante en que el probador ya fijó \(V\). Si pudiera contestar correctamente a dos desafíos distintos \(c_1,c_2\) para el mismo \(V,Y\), se cumplirían
+\[
+ (r_1+c_1 x)G=(r_2+c_2 x)G,
+ \qquad r_1-r_2\equiv(c_2-c_1)x\pmod n.
+\]
+Como \(n\) es primo, una diferencia de desafíos no nula módulo \(n\) es invertible. Las dos respuestas determinan un único testigo. Esta propiedad se llama \textbf{solidez especial}. Ayuda a justificar por qué responder con éxito a un desafío impredecible exige conocimiento. También explica por qué cada prueba debe usar su propio \(v\): reutilizarlo liga dos respuestas al mismo compromiso y pone en peligro la llave. En la API, \code{Session.create_proof} genera uno nuevo en cada invocación.
+\subsection*{Conocimiento cero: qué ve un verificador honesto}
+Imagina a un observador que solo recibe una conversación terminada \((V,c,r)\). Para la identificación interactiva existe un simulador que elige \(c,r\) y construye \(V=rG+cY\) con datos públicos. Bajo las distribuciones del protocolo se obtiene la distribución de una conversación honesta; si se excluyen compromisos neutros se condiciona al mismo criterio. Por eso esa conversación, por sí sola, no aporta información adicional sobre el secreto. Durante la interacción real, el compromiso debe llegar antes del desafío. El orden temporal es lo que permite que simulación y solidez coexistan. \rfc{8235}{3.2}.
+\begin{idea}{Dos preguntas distintas}
+\emph{¿Puede fabricarse en papel una conversación con forma válida?} El simulador puede. \emph{¿Puede elegirse primero el compromiso y después contestar bien ante un desafío impredecible?} Esa es la exigencia de conocimiento. Di en qué momento se fija \(c\) antes de responder.
+\end{idea}
+\textbf{Paso hacia la versión no interactiva.} El argumento del simulador anterior supone un verificador honesto del protocolo interactivo. La justificación de Fiat--Shamir modela el hash como un oráculo aleatorio en su análisis. Poder escribir aquella conversación en papel no da una simulación libre del hash SHA-256 de la API.
+
+\unit{fiat}{Fiat--Shamir: obtener el desafío sin otra ronda}
+En HTTP queremos que el primer mensaje del celular ya incluya una prueba terminada. Fiat--Shamir reemplaza el desafío enviado por el receptor por un valor determinista que ambos calculan sobre los mismos datos públicos. El compromiso sigue siendo fresco y se elige antes de calcular el hash. Un hash criptográfico transforma una secuencia de bytes en un resumen de tamaño fijo. Con SHA-256 son 32 bytes. Una vez fijada la entrada, ambos actores obtienen el mismo resumen. \rfc{8235}{3.3}.
+\[
+  c=H\bigl(\operatorname{enc}(G,V,Y,\mathrm{UserID},\mathrm{OtherInfo})\bigr),
+  \qquad r=(v-cx)\bmod n .
+\]
+El emisor envía su identidad, \(Y\) y la pareja \((V,r)\). El verificador reconstruye \(c\), comprueba \(V=rG+cY\) y exige que los identificadores del emisor y del receptor sean distintos. En la RFC el símbolo \(A\) representa nuestra llave pública \(Y\).
+\subsection*{¿Por qué entra cada campo en el hash?}
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{24mm}L@{}}
+\toprule Campo & Qué queda vinculado a la prueba\\ \midrule
+\(G\) & La base respecto de la cual se declara conocer el escalar.\\
+\(V\) & El compromiso elegido para esta prueba.\\
+\(Y\) & La llave pública concreta sobre la cual se hace la afirmación.\\
+UserID & La identidad declarada por el emisor. El receptor emplea la etiqueta recibida y validada.\\
+OtherInfo & El contexto acordado por la aplicación. En nuestra rama identifica programa y versión.\\
+\bottomrule
+\end{tabularx}\par
+\subsection*{Qué enseña la variante básica del notebook}
+Si el desafío usa solo \(G,V,Y\), cambiar la etiqueta conserva exactamente la misma entrada al hash. La igualdad del verificador resulta independiente del nombre. Al incluir UserID cambia la entrada y, salvo coincidencia de desafío efectivo de probabilidad despreciable, una prueba válida para un ID deja de verificar bajo otro. Este contraste aísla el motivo del rechazo sin atribuirlo a un problema de la curva.
+\begin{idea}{Lo que sigue abierto después de añadir UserID}
+Una persona puede elegir su propia llave y declarar un nombre. La prueba vincula esa declaración con los datos verificados; el origen confiable del nombre y su correspondencia con un aparato físico siguen siendo preguntas de la aplicación. Asimismo, un contexto fijo permanece igual cuando llega de nuevo la misma prueba.
+\end{idea}
+\textbf{Una prueba por dirección.} Aquí «no interactiva» describe la creación de \emph{cada} prueba. La aplicación completa intercambia una petición y una respuesta porque los dos actores quieren probar conocimiento.
+
+\unit{bytes}{Qué bytes recibe realmente SHA-256}
+El hash procesa bytes. Para dos programas, «concatenar estos cinco datos» solo es una instrucción completa si ambos conocen los límites y la codificación. Por ejemplo, concatenar \code{ab} con \code{c} o \code{a} con \code{bc} produce la misma cadena. El perfil de la rama prepara cada campo mediante
+\[
+ F(B)=\mathrm{longitud}_{4\,\mathrm{bytes},\,\mathrm{big\!-\!endian}}(B)\ \Vert\ B.
+\]
+El primer byte de un entero big-endian es el de mayor peso. Un campo de 65 bytes lleva el prefijo hexadecimal \code{00 00 00 41}. La entrada completa del hash es \[F(G)\Vert F(V)\Vert F(Y)\Vert F(\mathrm{ID})\Vert F(\mathrm{contexto}).\]
+\subsection*{Del punto al JSON y de vuelta}
+\begin{itemize}
+\item Un punto P-256 sin comprimir ocupa 65 bytes: el indicador \code{04}, seguido de las dos coordenadas de 32 bytes. Su representación JSON ocupa 130 caracteres hexadecimales en minúsculas. Para el hash se recuperan los bytes del punto.
+\item El ID admite de 1 a 64 caracteres ASCII entre letras, dígitos, guion y guion bajo. El contexto es la cadena fija \code{TEL252/Lab7/v1}, de 14 bytes.
+\item La respuesta \(r\) se envía en 32 bytes (64 caracteres hexadecimales), incluso si empieza con ceros. La prueba de rango es \(0\le r<n\).
+\item El resumen SHA-256 se lee como un entero big-endian. La función \code{_challenge} reduce ese entero módulo \(n\). Dado que \(nY=\mathcal O\), reducir el escalar conserva el punto que se obtiene al multiplicar por \(Y\).
+\end{itemize}
+\begin{idea}{Un resultado que se puede cotejar byte a byte}
+El vector público de \code{test_zkp.py} usa la identidad \code{Vector_P256} (11 bytes). Los tamaños de los cinco campos son \(65,65,65,11,14\). Incluidos los cinco prefijos, SHA-256 procesa \(240\) bytes antes de su relleno interno. El resumen calculado para ese vector es, en dos líneas consecutivas,
+\begin{center}\ttfamily\small
+39375965fb8a302d06443d2e9ada9b9c\\
+0931a03b0b5b3b125915faf27f6ff12d
+\end{center}
+\end{idea}
+\textbf{Comprensión.} Intercambiar \(Y\) y \(V\) conserva el tamaño total, pero cambia la transcripción. Dos programas con ese mismo error podrían estar de acuerdo entre ellos; el vector independiente ofrece un punto de referencia externo a la pareja. \repo{test_zkp.py}{Ver el vector y su prueba}.
+
+
+\unit{thread}{Dos RFC y el caso de Thread}
+\subsection*{RFC 8235: probar conocimiento de un exponente}
+La RFC describe Schnorr no interactivo en grupos de campo finito y en curvas elípticas. La sección 3 corresponde a nuestra notación aditiva. En notación multiplicativa escribiríamos \(Y=g^x\) y el verificador combinaría potencias mediante productos. En la curva escribimos \(Y=xG\) y combinamos puntos mediante sumas. La estructura de la prueba es la misma. La RFC deja decisiones de codificación y contexto a la aplicación; para interoperar hay que acordarlas. \rfc{8235}{3.3}.
+\subsection*{RFC 8236: acordar una clave usando una credencial}
+Ahora imagina que el dueño y el equipo ya comparten una credencial de incorporación. ¿Cómo pueden aprovecharla para establecer una clave de sesión sobre un canal público? \textbf{J-PAKE} es un protocolo de intercambio de claves autenticado por contraseña. En la variante de curva, ambos publican puntos efímeros acompañados de pruebas de conocimiento. Después combinan los puntos, los exponentes efímeros y el secreto compartido. Si las credenciales coinciden, los cálculos de los participantes conducen a material de clave común. Una etapa de confirmación de clave permite comprobar el acuerdo. Las pruebas Schnorr son piezas de ese protocolo. \rfc{8236}{3.2}; \rfc{8236}{5}.
+\subsection*{De vuelta al foco de una casa}
+En el esquema de incorporación de Thread estudiado en el curso, el \emph{Joiner} es el dispositivo nuevo y el \emph{Commissioner} autoriza su incorporación. Se usa una credencial de dispositivo (PSKd) y EC-JPAKE dentro del establecimiento de un canal DTLS. Un Commissioner puede ser externo a la malla. La correspondencia con una caja concreta empieza por cómo se obtiene la credencial. \src{https://openthread.io/guides/build/commissioning}{Guía de incorporación de OpenThread}.
+\begin{center}
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{33mm}LL@{}}
+\toprule Pregunta & Rama \code{tom} & Incorporación Thread estudiada\\ \midrule
+¿Qué se demuestra? & Conocimiento del escalar de cada punto publicado. & Participación con la credencial de incorporación mediante un intercambio autenticado.\\
+¿Qué se obtiene? & Una asociación ID--llave en memoria del celular. & Autenticación para incorporar un dispositivo a la red.\\
+¿Qué circula? & JSON sobre HTTP local. & Mensajes del protocolo de incorporación y DTLS.\\
+\bottomrule
+\end{tabularx}\par
+\end{center}
+\textbf{Precisión para la defensa.} La API reproduce el intercambio de pruebas pedido en el laboratorio. El código carece de PSKd, EC-JPAKE completo, clave de sesión derivada, entrega de credenciales de red y conexión a una malla. Ambas RFC tienen categoría \emph{Informational}; son referencias técnicas recomendadas en la pauta.
+
+\unit{api}{Sigue el mensaje hasta el alta}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,font=\small\sffamily]
+\node[font=\bfseries\sffamily] at (0,0) {Celular};\node[font=\bfseries\sffamily] at (10,0) {Dispositivo};
+\draw[rulecolor] (0,-.25)--(0,-4.25);\draw[rulecolor] (10,-.25)--(10,-4.25);
+\draw[->,thick,teal] (0,-1)--node[above]{\texttt{POST /commission}\quad \(ID_c,Y_c,V_c,r_c\)}(10,-1);
+\node[anchor=east,font=\small\itshape] at (9.85,-1.63) {Comprueba formato, identidad y ecuación};
+\draw[<-,thick,teal] (0,-2.55)--node[above]{HTTP 200\quad \(ID_d,Y_d,V_d,r_d\)}(10,-2.55);
+\node[anchor=west,font=\small\itshape] at (.15,-3.2) {Verifica la prueba de vuelta};
+\node[anchor=west,font=\small\itshape] at (.15,-3.85) {Contrasta la llave con el registro y da el alta};
+\end{tikzpicture}
+\end{center}
+\textbf{1. Petición.} \code{Commissioner.commission} prepara un objeto JSON con los campos \code{user_id}, \code{public_key} y \code{proof}. Dentro de \code{proof} van \code{commitment} y \code{response}. Los subíndices \(c,d\) distinguen los actores en el dibujo. El campo JSON \code{response} contiene \(r\); el código HTTP describe la respuesta del servidor.
+\par\textbf{2. Recepción.} Flask limita el cuerpo a 4096 bytes. La ruta exige el conjunto de campos esperado, \code{zkp.py} decodifica el hexadecimal y PyCA valida los puntos P-256. La sesión exige que el escalar esté en rango. P-256 tiene cofactor 1. Comprobar que un punto ordinario está en la curva y excluir el infinito sitúa el punto en el grupo de orden primo usado aquí.
+\par\textbf{3. Decisión del foco.} Una estructura inválida o un escalar fuera de rango produce 400. Ante una ecuación incorrecta o la identidad del propio receptor, la ruta responde 401. Al aceptar, el foco genera su propia prueba y devuelve \code{device_id}, \code{device_public_key}, \code{device_proof} y el estado \code{commissioned}, además de un mensaje descriptivo.
+\par\textbf{4. Decisión del celular.} Aun después de recibir 200, el celular puede rechazar la prueba de vuelta o una llave nueva para un ID ya registrado. Solo al completar los controles ejecuta \code{self.devices[peer] = key}. Esta línea concreta representa agregar el foco a nuestra «red» simulada. \repo{commissioner.py}{Ver la decisión de alta}.
+\begin{idea}{¿Para qué sirve GET /info?}
+Permite descubrir el ID y la llave que anuncia el dispositivo. Es opcional para \code{POST /commission}. Leer una llave por ese mismo canal público carece por sí solo de evidencia acerca de su dueño físico.
+\end{idea}
+
+\unit{codigo}{Lee el núcleo sin perder la ecuación}
+Sigue una prueba desde la creación de la identidad hasta la comparación de puntos. En \code{zkp.py} se ve qué operación hace cada biblioteca y en qué momento el intérprete maneja un secreto.
+\begin{enumerate}
+\item \textbf{Identidad.} PyCA genera la llave P-256 al crear la sesión. El punto público es \(Y=xG\). Se conserva esa identidad mientras viva el proceso.
+\item \textbf{Compromiso.} En cada llamada a \code{create_proof}, PyCA genera otra llave. Su escalar \(v\) es efímero y su punto público es \(V=vG\).
+\item \textbf{Desafío.} \code{_challenge} calcula con PyCA el SHA-256 de los cinco campos delimitados. Convierte el resumen a entero big-endian y lo reduce módulo \(n\).
+\item \textbf{Respuesta.} El emisor lee \(x\) y \(v\) mediante \code{private_numbers().private_value}. Python calcula \(r=(v-cx)\bmod n\) y lo codifica en 32 bytes. Esta operación maneja secretos en la memoria del intérprete.
+\item \textbf{Verificación.} PyCA decodifica los puntos recibidos y comprueba que pertenecen a P-256. PyCryptodome recibe sus coordenadas públicas. El verificador comprueba también el rango de \(r\), recalcula \(c\) y exige identidades diferentes.
+\end{enumerate}
+\begin{idea}{Encuentra la ecuación en el código}
+\begin{cmd}
+v_point == GENERATOR * r + y_point * c
+\end{cmd}
+Aquí \code{v_point} representa el compromiso público \(V\). PyCryptodome multiplica dos puntos por escalares públicos, suma los resultados y compara el punto completo con el compromiso. Una comparación incorrecta afectaría la decisión de aceptar al emisor. \repo{zkp.py}{Abrir el verificador}.
+\end{idea}
+\subsection*{¿Por qué dos bibliotecas?}
+La API de curvas de PyCA permite generar llaves y validar puntos, pero carece de la operación pública de suma de puntos que requiere esta prueba. PyCryptodome expone esa aritmética. Así podemos defender la ecuación del verificador directamente desde Python. El costo de esta elección se encuentra en el emisor: la aritmética modular con enteros de Python carece de garantías de tiempo constante y de borrado explícito de las copias de los escalares secretos. \src{https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ec/}{API de PyCA} · \src{https://www.pycryptodome.org/src/public_key/ecc}{ECC en PyCryptodome}.
+
+\unit{fips}{Cómo defender la elección ante una pregunta sobre FIPS}
+Supón que te preguntan «¿qué tiene validación?». Empieza por el objeto al que se refiere la pregunta. Una curva tiene parámetros. La biblioteca ejecuta operaciones y el módulo validado tiene una versión, una frontera y condiciones de operación. La aplicación compone servicios para alcanzar su propio objetivo. Cada afirmación requiere su propia evidencia.
+
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{36mm}L@{}}
+\toprule Nivel & Evidencia que puedes mostrar\\ \midrule
+Algoritmos y parámetros & P-256 y SHA-256 están identificados en el código. \src{https://csrc.nist.gov/pubs/sp/800/186/final}{NIST SP 800-186} documenta los parámetros de curvas.\\
+Biblioteca ejecutada & El diagnóstico identifica ambas bibliotecas, la versión de OpenSSL que usa PyCA y el modo FIPS que informa su backend.\\
+Módulo validado & CMVP, el programa de validación de módulos criptográficos, publica el certificado \#4985 para OpenSSL FIPS Provider 3.1.2, FIPS 140-3 nivel 1. Su política delimita plataformas, servicios y modo aprobado.\\
+Aplicación del grupo & PyCA, los enteros de Python y PyCryptodome componen una prueba Schnorr. La cobertura de un servicio aprobado exige identificar el módulo realmente usado y cumplir su política. El certificado citado carece de un servicio Schnorr RFC 8235.\\
+\bottomrule
+\end{tabularx}\par
+\subsection*{Lectura del resultado real}
+\begin{cmd}
+$ .venv/bin/python zkp.py
+PyCA/cryptography: 50.0.2
+OpenSSL usado por PyCA: OpenSSL 4.0.3 29 Sep 2026
+Modo FIPS informado por PyCA: False
+PyCryptodome (verificación pública): 4.7.0
+\end{cmd}
+El backend de PyCA informó modo FIPS inactivo. PyCryptodome hizo la comparación de puntos en el mismo proceso. Identificar esas versiones sirve para reproducir la demo; atribuir validación a una operación exige además evidencia del módulo y del servicio concreto.
+\begin{idea}{Respuesta oral defendible}
+«PyCA genera las llaves y valida los puntos. Para generar la respuesta, Python opera con los dos escalares secretos. PyCryptodome verifica la ecuación sobre datos públicos. Investigamos qué módulo validó NIST y bajo qué condiciones. Nuestro diagnóstico identificó el backend usado y mostró su modo FIPS inactivo».
+\end{idea}
+La pauta pide justificar la biblioteca. El certificado citado identifica un proveedor de OpenSSL. La comprobación pública con PyCryptodome y la aritmética con enteros de Python también forman parte de la decisión de la aplicación. \src{https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4985}{Ficha CMVP} · \src{https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp4985.pdf}{Política del módulo} · \src{https://docs.openssl.org/3.5/man7/fips_module/}{Guía FIPS de OpenSSL}.
+
+\unit{confianza}{Hasta dónde llega el resultado}
+\subsection*{Reconstruye el primer contacto}
+El foco envía su \(Y\), su ID y una prueba correcta. El celular aún desconoce ese ID. Acepta porque la prueba verifica y guarda la asociación en memoria. Esta política se suele llamar \emph{confianza en el primer uso} (TOFU). En el siguiente contacto, el celular puede detectar que una llave conocida cambió. La asociación inicial depende del interlocutor que respondió en ese primer intercambio.
+\begin{center}
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{47mm}L@{}}
+\toprule Situación & Qué ocurre y por qué\\ \midrule
+Se altera un dato vinculado. & El receptor reconstruye el desafío o la ecuación con el nuevo dato. La prueba normalmente falla.\\
+Se repiten los mismos datos en el mismo contexto. & La ecuación conserva su valor. El \(v\) fresco protege la emisión de cada prueba. El verificador carece aquí de un dato fresco propio que exija esta vez.\\
+Se reinicia solo el foco. & Genera otra llave. El celular que conserva el ID y su llave anterior rechaza la sustitución incluso si la nueva prueba verifica.\\
+Se reinicia el celular. & Se pierde su registro y comienza de nuevo la confianza en el primer uso.\\
+Alguien escucha el HTTP local. & La prueba está diseñada para que observar la conversación no revele \(x\). El transporte de la demo deja visibles sus campos públicos y carece de cifrado de sesión.\\
+\bottomrule
+\end{tabularx}\par
+\end{center}
+\subsection*{El QR y la persona que sostiene la caja}
+Una mejora conceptual sería comparar el valor recibido con una huella auténtica obtenida fuera del canal HTTP. Esa decisión confiaría en el fabricante, en la integridad de la etiqueta y en que el usuario escaneó el producto correcto. En Thread el papel de la credencial de incorporación es distinto del de una huella pública. Nuestra rama carece de lectura de QR y de PSKd. Una respuesta rigurosa dice qué dato se comprobó efectivamente y quién fue responsable del resto.
+\begin{idea}{Tres objetos con vidas distintas}
+La \textbf{llave privada \(x\)} dura lo que dura el proceso. El \textbf{escalar secreto \(v\)} dura una prueba. Un \textbf{nonce público de sesión} tendría que aportar frescura al receptor. Esta rama usa en su lugar un contexto de aplicación fijo y, por tanto, demuestra vinculación de identidad, con la limitación de repetición indicada arriba.
+\end{idea}
+También confiamos en la aleatoriedad del sistema y de OpenSSL, en su implementación y en la memoria del proceso. El intérprete accede a \(x\) y \(v\) al calcular la respuesta. Liberar una referencia de Python no garantiza que los bytes que contenían esos secretos se sobrescriban en memoria.
+
+\unit{demo}{Práctica en dos terminales}
+\textbf{Preparación.} Trabaja en Linux desde \code{Lab7/kzp/viki} del espacio del curso (o \code{viki/} desde la raíz del repositorio). Necesitas Python 3 con entornos virtuales y pip. En el equipo de la demo, ambas bibliotecas se instalan como paquetes binarios. Las identidades se generan en memoria al iniciar cada proceso.
+\subsection*{Terminal A · arranca el dispositivo}
+\begin{cmd}
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python device_server.py
+\end{cmd}
+Deja corriendo el dispositivo. El destino por defecto del celular es \code{http://127.0.0.1:5001}.
+\subsection*{Terminal B · predice antes de mirar}
+\begin{cmd}
+.venv/bin/python run_demo.py --todos
+.venv/bin/python -m unittest -v
+.venv/bin/python zkp.py
+\end{cmd}
+En el primer comando, espera \textbf{200, 401, 401, 400}, en ese orden. El segundo ejecuta seis pruebas y el tercero consulta el entorno criptográfico. Se comprobaron los cuatro resultados HTTP entre dos procesos y las seis pruebas en la revisión de esta guía. Para explorar con calma, ejecuta \code{run_demo.py} sin \code{--todos}.
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{31mm}L@{}}
+\toprule Caso & Dónde se toma la decisión\\ \midrule
+Intercambio honesto & El dispositivo acepta; el celular verifica la prueba devuelta y registra el alta.\\
+Respuesta alterada & Cambia \(r\) a otro escalar canónico. Se alcanza la ecuación y falla (HTTP 401).\\
+UserID cambiado & La prueba se generó para el ID original. El desafío se recalcula para el recibido (HTTP 401).\\
+Campo mal formado & El tipo del compromiso es incorrecto. El formato se rechaza antes de comparar puntos (HTTP 400).\\
+\bottomrule
+\end{tabularx}\par
+\textbf{Si algo falla.} Un error de importación de \code{Crypto} o \code{cryptography} invita a comprobar que instalaste los requisitos y ejecutas el intérprete de ese entorno. Una conexión rechazada invita a verificar el servidor y el puerto. Si el puerto está ocupado, coordina \code{DEVICE_PORT} en A y \code{DEVICE_URL} en B. Para repetir el ejercicio, cierra ambos procesos y observa por qué el alta empieza de nuevo.
+
+\unit{practica}{Preguntas para la defensa}
+Realiza la primera vuelta sin mirar las páginas anteriores. En la segunda, señala la ecuación, el campo o la línea de código que justifica cada respuesta. Las soluciones están en la página \pageref{respuestas}.
+\begin{enumerate}[label=\textbf{\arabic*.},itemsep=8pt]
+\item \textbf{Cuenta completa.} En nuestra curva con \(p=17,n=19\), toma \(x=5\), \(v=4\) y \(c=6\). Calcula \(Y,V,r\) y verifica el punto reconstruido. ¿Dónde usaste cada módulo?
+\item \textbf{Dos propiedades que parecen chocar.} Si un observador puede simular una conversación interactiva válida, ¿por qué un verificador honesto sigue exigiendo que el compromiso llegue primero?
+\item \textbf{Del notebook a la RFC.} Si el hash incluye \(G,V,Y\), ¿qué le pasa a la ecuación al cambiar solo el nombre del probador? ¿Qué dato añade RFC 8235 y cómo lo usa el receptor?
+\item \textbf{Una cuenta de bytes.} ¿Cuántos bytes procesa SHA-256 antes del relleno si el ID es \code{Foco_1}, los tres puntos ocupan 65 bytes cada uno y el contexto conserva sus 14 bytes?
+\item \textbf{Diagnóstico.} Un mensaje trae un punto bien codificado y \(r=n\). Otro trae todos los campos válidos en formato y una respuesta incorrecta dentro de rango. ¿Qué capa y qué código HTTP corresponden a cada uno?
+\item \textbf{Estado local.} El foco se reinicia, conserva el ID y el celular sigue abierto. El foco devuelve 200 y su prueba es válida. ¿Qué línea lógica impide el alta? ¿Qué cambia si también se reinicia el celular?
+\item \textbf{Estándares.} Un compañero afirma que verificar las dos pruebas ya entrega la clave de sesión de Thread. ¿Qué ingredientes y qué operaciones del protocolo real faltan?
+\item \textbf{Bibliotecas.} Si en otra máquina el diagnóstico mostrara una propiedad FIPS activada, ¿qué información adicional necesitarías para atribuir una operación a un módulo validado?
+\item \textbf{Diseño de pruebas.} ¿Qué clase de error detecta un vector independiente que podría pasar inadvertido si solo pruebas el emisor y su receptor juntos? ¿Qué te dice observar dos compromisos distintos?
+\end{enumerate}
+\begin{idea}{Ensayo oral de dos minutos}
+Usa un minuto para pasar de «conozco \(x\)» a \(V=rG+cY\). En el segundo minuto explica por qué un HTTP 200 todavía requiere otra decisión en el celular y qué fuente de confianza permitiría vincular la prueba a un foco físico. Intercambien papeles y pidan evidencia concreta en cada paso.
+\end{idea}
+
+\unit{respuestas}{Soluciones razonadas}
+\begin{enumerate}[label=\textbf{\arabic*.},itemsep=5pt]
+\item \(Y=5G=(9,16)\), \(V=4G=(3,1)\) y \(r=4-6\cdot5=-26\equiv12\bmod19\). El receptor obtiene \(12G+6Y=42G=4G=(3,1)\). Las coordenadas se calculan módulo 17 y los multiplicadores se reducen módulo 19.
+\item El simulador puede escoger primero \(c,r\) y definir el compromiso resultante. Un probador en una conversación real fija \(V\) antes de conocer el desafío. Esa diferencia permite simular la vista del verificador honesto y exigir conocimiento en la interacción.
+\item La entrada \(G,V,Y\) permanece idéntica al cambiar el nombre. El receptor obtendría el mismo \(c\). En el perfil de la rama, el receptor incluye el UserID validado en la transcripción y recalcula \(c\); una prueba creada para otro ID falla salvo coincidencia despreciable.
+\item \(3\cdot65+6+14+5\cdot4=235\) bytes. El valor 6 cuenta los seis caracteres ASCII de \code{Foco_1}. Los cinco prefijos también son datos del hash.
+\item \(r=n\) incumple \(r<n\). La sesión identifica una entrada fuera de rango y la ruta devuelve 400. Una \(r\) canónica que rompe la igualdad llega a la comparación de puntos y produce 401.
+\item El celular consulta la asociación entre el ID y la llave que ya guardó. Una llave distinta bajo ese ID provoca rechazo local, incluso después de un 200. Si se reinicia el celular se pierde la asociación y el próximo contacto vuelve a ser el primero.
+\item Cada prueba acredita conocimiento de un escalar para una llave. EC-JPAKE añade una credencial compartida, exponentes efímeros e intercambios que llevan a una clave común. El flujo Thread clásico usa ese intercambio para establecer un canal DTLS. Aquí el efecto observable es un alta en memoria.
+\item Debes identificar el módulo exacto y su versión, la configuración y el entorno contemplados en la política de seguridad, el modo de operación y el servicio aprobado que ejecutó la operación. Una propiedad del proceso es un dato de diagnóstico. Por sí sola deja abiertas esas preguntas y la cobertura de la composición Schnorr.
+\item Un error común al componer \(G,V,Y\) puede pasar en una prueba de ida y vuelta porque ambos lados lo repiten. El vector fija una transcripción creada de manera independiente. Dos compromisos distintos detectan una regresión sencilla, por ejemplo un compromiso constante. No miden por sí solos la entropía ni prueban ausencia de sesgos.
+\end{enumerate}
+\subsection*{Cómo elegir la fuente al justificar una respuesta}
+Para una ecuación, abre la RFC. Para decir qué hizo la aplicación, muestra el código o su salida. Para una afirmación de validación, consulta la ficha del certificado y su política. Si la pregunta es «¿de quién es esta llave?», identifica qué evidencia tenía el actor \emph{antes} de recibirla.
+
+\unit{fuentes}{Fuentes y rutas de lectura}
+\subsection*{Matemática, incorporación y parámetros}
+\begin{itemize}[itemsep=3pt]
+\item \src{https://www.rfc-editor.org/rfc/rfc8235.html}{Hao, RFC 8235, Schnorr Non-interactive Zero-Knowledge Proof}. Lee §§3.1--3.3 para la versión de curva y §6 para la aleatoriedad, las identidades y la repetición.
+\item \src{https://www.rfc-editor.org/rfc/rfc8236.html}{Hao, RFC 8236, J-PAKE}. Lee §§3.1--3.2 para las rondas en curvas y §5 para el papel de la confirmación de clave.
+\item \src{https://csrc.nist.gov/pubs/sp/800/186/final}{NIST SP 800-186, parámetros de curvas elípticas} y \src{https://www.secg.org/sec1-v2.pdf}{SEC 1, versión 2, §2.3.3}. Parámetros y codificación de un punto como octetos.
+\item \src{https://www.threadgroup.org/Portals/0/documents/support/CommissioningWhitePaper_658_2.pdf}{Thread Group, Thread Commissioning} y \src{https://openthread.io/guides/build/commissioning}{OpenThread, On-Mesh Commissioning}. Vocabulario de roles y credenciales.
+\end{itemize}
+\subsection*{Bibliotecas y validación}
+\begin{itemize}[itemsep=3pt]
+\item \src{https://www.pycryptodome.org/src/public_key/ecc}{Operaciones ECC de PyCryptodome} y \src{https://docs.openssl.org/3.5/man7/fips_module/}{guía del módulo FIPS de OpenSSL}.
+\item \src{https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ec/}{API de curvas de PyCA} y \src{https://github.com/tlsfuzzer/python-ecdsa\#pure-python-ecdsa-and-ecdh}{advertencia de los mantenedores de python-ecdsa}. Útiles para justificar la elección frente a las alternativas estudiadas.
+\item NIST CMVP: \src{https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4985}{certificado \#4985} y \src{https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp4985.pdf}{política de seguridad del OpenSSL FIPS Provider}. El segundo documento delimita el módulo y sus servicios.
+\end{itemize}
+\subsection*{Localiza cada decisión en la versión estudiada}
+\par\noindent\begin{tabularx}{\linewidth}{@{}p{46mm}L@{}}
+\toprule Archivo & Pregunta que responde\\ \midrule
+\repo{zkp.py}{\code{zkp.py}} & ¿Dónde se crean las llaves y el desafío? ¿Qué biblioteca compara los puntos?\\
+\repo{device_server.py}{\code{device_server.py}} & ¿En qué punto nacen el 200, el 400 y el 401?\\
+\repo{commissioner.py}{\code{commissioner.py}} & ¿Cuándo queda efectivamente asociado un ID a una llave?\\
+\repo{run_demo.py}{\code{run_demo.py}} & ¿Qué cambia en cada caso del menú?\\
+\repo{test_zkp.py}{\code{test_zkp.py}} & ¿Qué evidencia es independiente y qué regresiones se comprueban?\\
+\repo{README.md}{\code{README.md}} & ¿Cómo se reproduce el entorno y dónde se documenta el alcance?\\
+\bottomrule
+\end{tabularx}\par
+\vfill
+{\small Material del curso: \code{Lab7/L7-TEL252.ipynb}. La \href{https://github.com/TomasChac/kzp/blob/834fa8574f439178efc98a5de725c4b90be76137/Zero-Knowledge-Proofs.ipynb}{versión del notebook de estudio en el repositorio} desarrolla el ejemplo básico. Los enlaces al código abren la revisión 834fa85 del repositorio.}
+\end{document}
