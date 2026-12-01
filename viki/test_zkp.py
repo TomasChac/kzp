@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from commissioner import Commissioner
-from device_server import create_app
+from commissioner import create_app
+from joiner import Joiner
 from zkp import Session
 
 
@@ -18,16 +18,16 @@ VECTOR_PROOF = {
 
 class CommissionTests(unittest.TestCase):
     def setUp(self):
-        self.device = create_app().test_client()
-        self.phone = Commissioner()
+        self.server = create_app().test_client()
+        self.joiner = Joiner()
         self.message = dict(user_id="Vector_P256", public_key=VECTOR_Y, proof=VECTOR_PROOF)
 
     def test_independent_transcript_and_return_proof(self):
-        reply = self.device.post("/commission", json=self.message)
+        reply = self.server.post("/commission", json=self.message)
         self.assertEqual(reply.status_code, 200)
         data = reply.get_json()
-        self.assertTrue(self.phone.session.verify_proof(
-            data["device_id"], data["device_public_key"], data["device_proof"]))
+        self.assertTrue(self.joiner.session.verify_proof(
+            data["commissioner_id"], data["commissioner_public_key"], data["commissioner_proof"]))
 
     def test_invalid_inputs(self):
         order = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
@@ -38,38 +38,42 @@ class CommissionTests(unittest.TestCase):
             {"proof": dict(VECTOR_PROOF, response="00 " * 16)},
         ]:
             with self.subTest(edits=edits):
-                reply = self.device.post("/commission", json={**self.message, **edits})
+                reply = self.server.post("/commission", json={**self.message, **edits})
                 self.assertEqual(reply.status_code, 400)
-        reply = self.device.post("/commission", data=b"{", content_type="application/json")
+        reply = self.server.post("/commission", data=b"{", content_type="application/json")
         self.assertEqual(reply.status_code, 400)
 
     def test_valid_format_wrong_equation_or_identity(self):
         for edits in [{"user_id": "Otro"}, {"proof": dict(VECTOR_PROOF, response="00" * 32)}]:
             with self.subTest(edits=edits):
-                reply = self.device.post("/commission", json={**self.message, **edits})
+                reply = self.server.post("/commission", json={**self.message, **edits})
                 self.assertEqual(reply.status_code, 401)
 
     def test_distinct_actor_ids(self):
         self.assertFalse(Session("Vector_P256").verify_proof("Vector_P256", VECTOR_Y, VECTOR_PROOF))
 
     def test_fresh_commitments(self):
-        proof = self.phone.session.create_proof()
-        self.assertNotEqual(proof["commitment"], self.phone.session.create_proof()["commitment"])
+        proof = self.joiner.session.create_proof()
+        self.assertNotEqual(proof["commitment"], self.joiner.session.create_proof()["commitment"])
 
-    @patch("commissioner.requests.post")
-    def test_phone_registers_only_verified_peers(self, post):
-        data = dict(status="commissioned", device_id="Vector_P256",
-                    device_public_key=VECTOR_Y, device_proof=VECTOR_PROOF)
+    def test_registry_keeps_first_verified_key(self):
+        # Una prueba inválida no debe reservar el identificador.
+        other = Session("Vector_P256")
+        candidate = dict(user_id=other.user_id, public_key=other.get_public_key_hex(),
+                         proof=VECTOR_PROOF)
+        self.assertEqual(self.server.post("/commission", json=candidate).status_code, 401)
+        self.assertEqual(self.server.post("/commission", json=self.message).status_code, 200)
+        candidate["proof"] = other.create_proof()
+        self.assertEqual(self.server.post("/commission", json=candidate).status_code, 409)
+        self.assertEqual(self.server.post("/commission", json=self.message).status_code, 200)
+
+    @patch("joiner.requests.post")
+    def test_joiner_checks_return_proof(self, post):
+        data = dict(status="commissioned", commissioner_id="Vector_P256",
+                    commissioner_public_key=VECTOR_Y, commissioner_proof=VECTOR_PROOF)
         post.return_value = Mock(status_code=200)
-        post.return_value.json.return_value = dict(data, device_proof={})
+        post.return_value.json.return_value = dict(data, commissioner_proof={})
         with self.assertRaises(ValueError):
-            self.phone.commission()
-        self.assertEqual(self.phone.devices, {})
+            self.joiner.commission()
         post.return_value.json.return_value = data
-        self.phone.commission()
-        replacement = Session("Vector_P256")
-        post.return_value.json.return_value = dict(data, device_public_key=replacement.get_public_key_hex(),
-                                                   device_proof=replacement.create_proof())
-        with self.assertRaises(ValueError):
-            self.phone.commission()
-        self.assertEqual(self.phone.devices, {"Vector_P256": VECTOR_Y})
+        self.assertEqual(self.joiner.commission(), (200, data))

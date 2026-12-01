@@ -1,6 +1,8 @@
 # Lab 7 · Incorporación de un dispositivo con pruebas de Schnorr
 
-El dispositivo y el celular se ejecutan como procesos Python separados. El celular envía su valor público y una prueba de conocimiento. El dispositivo verifica la prueba y devuelve la suya. El celular da de alta el dispositivo en memoria después de verificar esa respuesta. La API tiene una ruta de comisionamiento y otra de consulta. La [versión básica del notebook](../Zero-Knowledge-Proofs.ipynb) permite estudiar el efecto de omitir la identidad del desafío.
+El foco (*Joiner*, cliente HTTP) envía su llave pública y su prueba al celular (*Commissioner*, servidor Flask). El celular verifica la prueba, registra la primera llave aceptada para ese ID y devuelve su propia prueba. El foco verifica la respuesta antes de mostrar el éxito. El HTTP 200 acredita la decisión del celular. La comprobación final ocurre en el foco, sin un tercer mensaje.
+
+En el comisionamiento de Thread, el Joiner inicia el intercambio DTLS con el Commissioner. Reproducimos esa dirección con HTTP/JSON y usamos pruebas Schnorr en ambos sentidos. El alta del laboratorio se guarda en memoria. La [versión básica del notebook](https://github.com/TomasChac/kzp/blob/94d851c/Zero-Knowledge-Proofs.ipynb) permite estudiar el efecto de omitir la identidad. [Thread Group, figura 11](https://www.threadgroup.org/Portals/0/documents/support/CommissioningWhitePaper_658_2.pdf#page=20)
 
 ## Ejecutar la demo
 
@@ -10,10 +12,10 @@ Desde esta carpeta, usa Python 3 con un entorno virtual. En el equipo Linux de l
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python device_server.py
+python commissioner.py
 ```
 
-En otra terminal, desde la misma carpeta, ejecute la demo completa. Para usar el menú, ejecute el mismo comando sin `--todos`.
+En otra terminal, desde la misma carpeta, ejecute la demo como foco. Para usar el menú, ejecute el mismo comando sin `--todos`.
 
 ```sh
 .venv/bin/python run_demo.py --todos
@@ -21,12 +23,16 @@ En otra terminal, desde la misma carpeta, ejecute la demo completa. Para usar el
 
 | Caso | Resultado esperado y motivo |
 |---|---|
-| Intercambio honesto | HTTP 200. El celular comprueba además la prueba de vuelta antes de registrar el alta. |
+| Intercambio honesto | HTTP 200. El celular registra el foco y devuelve su prueba. El foco verifica esa prueba antes de anunciar el éxito. |
 | Respuesta escalar alterada | HTTP 401. El valor tiene formato válido y falla la ecuación. |
 | Prueba presentada con otro UserID | HTTP 401. El receptor recalcula el desafío con la identidad recibida. |
-| Campo con tipo incorrecto | HTTP 400. El dispositivo rechaza el mensaje durante la validación. |
+| Campo con tipo incorrecto | HTTP 400. El celular rechaza el mensaje durante la validación. |
 
-El servidor escucha en `127.0.0.1:5001`. Se pueden configurar `DEVICE_PORT` y `DEVICE_ID` en el dispositivo, y `DEVICE_URL` y `COMMISSIONER_ID` en el celular. Los dos identificadores deben ser distintos. `GET /info` publica la identidad y la llave pública del dispositivo. `POST /commission` recibe `user_id`, `public_key` y `proof`, que contiene `commitment` y `response`.
+El celular escucha en `127.0.0.1:5001`. Admite `COMMISSIONER_PORT` y `COMMISSIONER_ID`. En el foco se configuran `COMMISSIONER_URL` y `DEVICE_ID`. Los dos identificadores deben ser distintos. La opción 1 consulta `GET /info` para mostrar la identidad del celular. Las opciones 2 a 5 ejercitan los cuatro casos y la 6 los repite con la misma llave del foco.
+
+`POST /commission` recibe `user_id`, `public_key` y `proof` del foco. Una respuesta 200 incluye `commissioner_id`, `commissioner_public_key` y `commissioner_proof`. Cada prueba contiene `commitment` y `response`.
+
+**Repetir la demo.** Cada arranque del foco genera una llave nueva. Si se reutiliza el mismo ID con otro proceso de foco y el celular todavía recuerda la llave anterior, responde **409**. Para repetir con la misma identidad criptográfica, use la opción 6 sin salir del menú. Para empezar de cero, reinicie ambos procesos.
 
 ## Qué verifica la API
 
@@ -61,7 +67,7 @@ El indicador de modo FIPS corresponde al backend de PyCA y se muestra como «des
 
 ## Alcance de confianza
 
-- Una prueba válida acredita conocimiento del escalar asociado al punto público y vincula el UserID a la prueba. Los identificadores y las llaves llegan por HTTP. En el primer contacto el celular confía en el dispositivo que responde. Durante la vida del proceso conserva la primera llave aceptada para cada ID y rechaza una sustitución posterior. El reinicio elimina ese registro y cada proceso genera una identidad nueva.
+- Una prueba válida acredita conocimiento del escalar asociado al punto público y vincula el UserID a la prueba. Los identificadores y las llaves llegan por HTTP. En el primer contacto el celular confía en la primera llave válida que presenta el dispositivo. Durante la vida del proceso conserva la primera llave aceptada para cada ID y rechaza una sustitución posterior. El reinicio elimina ese registro y cada proceso genera una identidad nueva.
 - Para identificar el equipo físico haría falta una referencia auténtica obtenida fuera de la conexión, por ejemplo la huella del dispositivo impresa por el fabricante. Ahí intervienen la fábrica y la integridad de la etiqueta. La demo representa el alta en la memoria del celular. Thread real utiliza credenciales de incorporación y protocolos adicionales. [Guía de OpenThread](https://openthread.io/guides/build/commissioning) · [RFC 8236](https://www.rfc-editor.org/rfc/rfc8236.html)
 - OtherInfo identifica la aplicación y su versión. Es constante entre intercambios. Una prueba válida conserva su validez al repetirla bajo el mismo UserID. La protección demostrada corresponde al cambio de identidad y a la alteración de la prueba. [RFC 8235, sección 6](https://www.rfc-editor.org/rfc/rfc8235.html#section-6)
 - La protección del secreto depende de la generación de llaves de PyCA/OpenSSL y del proceso que calcula la respuesta. En particular, la memoria del intérprete contiene x y v durante esa operación.
@@ -72,4 +78,4 @@ El indicador de modo FIPS corresponde al backend de PyCA y se muestra como «des
 .venv/bin/python -m unittest -v
 ```
 
-La suite incluye una transcripción pública válida calculada por separado con otra implementación de P-256. Sirve para detectar un error compartido por emisor y receptor, como intercambiar V e Y dentro del hash. También comprueba puntos y escalares inválidos, identidades, compromisos frescos y el comportamiento del celular cuando la prueba devuelta falla o cambia la llave ya registrada.
+La suite incluye una transcripción pública válida calculada por separado con otra implementación de P-256. Sirve para detectar un error compartido por emisor y receptor, como intercambiar V e Y dentro del hash. También comprueba puntos y escalares inválidos, identidades, compromisos frescos y el rechazo de una prueba de vuelta inválida por el foco y la protección del registro del celular frente a un cambio de llave.
